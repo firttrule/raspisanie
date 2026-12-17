@@ -173,12 +173,20 @@
     }
 
     const isMe = (t) => fold(t.surname) === me.surname && (!me.i1 || fold(t.i1) === me.i1) && (!me.i2 || fold(t.i2) === me.i2);
+    // та же фамилия, но инициалы другие — скорее всего опечатка в таблице колледжа
+    const isMaybe = (t) => fold(t.surname) === me.surname && !isMe(t);
+    const isMineish = (t) => isMe(t) || isMaybe(t);
     const locKeys = (l) => l.rooms.map((rm) => `${fold(l.building)}|${fold(rm)}`);
     const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3);
     const overlap = (a, b) => a.dayIdx === b.dayIdx && toMin(a.start) < toMin(b.end) && toMin(b.start) < toMin(a.end);
 
-    const mine = lessons.filter((l) => l.teachers.some(isMe));
+    const mine = lessons.filter((l) => l.teachers.some(isMineish));
     for (const l of mine) {
+      if (!l.teachers.some(isMe)) {
+        const t = l.teachers.find(isMaybe);
+        l.uncertain = t.label;
+        warnings.push(`Ячейка ${l.cell} (${l.group}): в таблице «${t.label}», а у вас «${meStr}» — считаю парой вашей (похоже на опечатку), проверьте.`);
+      }
       l.shared = [];
       l.alsoMine = [];
       const keys = new Set(locKeys(l));
@@ -186,13 +194,13 @@
         if (o === l || (o.group === l.group && o.cell === l.cell)) continue;
         if (!overlap(l, o)) continue;
         if (!locKeys(o).some((k) => keys.has(k))) continue;
-        if (o.teachers.some(isMe)) l.alsoMine.push(o); else l.shared.push(o);
+        if (o.teachers.some(isMineish)) l.alsoMine.push(o); else l.shared.push(o);
       }
     }
 
     // подозрительные упоминания фамилии, которые не распознались как преподаватель
     for (const l of lessons) {
-      if (fold(l.raw).includes(me.surname) && !l.teachers.some(isMe)) warnings.push(`Фамилия есть в ячейке ${l.cell} («${l.raw}»), но не распознана как преподаватель — проверьте.`);
+      if (fold(l.raw).includes(me.surname) && !l.teachers.some(isMineish)) warnings.push(`Фамилия есть в ячейке ${l.cell} («${l.raw}»), но не распознана как преподаватель — проверьте.`);
     }
     if (hiddenSeen) warnings.push(`Пропущено ячеек в скрытых строках: ${hiddenSeen} (в печатной версии их не видно).`);
 
@@ -220,6 +228,7 @@
       for (const l of d.lessons) {
         const note = l.notes.length ? ` (${l.notes.join(', ')})` : '';
         out.push(`${l.pair ? l.pair + ' пара' : 'до пар'} ${l.start}–${l.end} · ${l.subject}${note} · ${l.group} · ${place(l)}`);
+        if (l.uncertain) out.push(`   ❓ в таблице указан «${l.uncertain}» — проверьте, ваша ли пара`);
         for (const o of l.shared) {
           const who = o.teachers.map((t) => t.label).join(', ') || 'без преподавателя';
           out.push(`   ⚠ совмещёнка: ${who} — ${o.subject}, ${o.group}`);
